@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Growth Agent</title>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body, #root { height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; color: #0f172a; font-size: 14px; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 2px; }
+  select, input, button { font-family: inherit; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+/* ── DATA ── */
+const CANCEL_REASONS = [
+  { label: "Rebooking / updating order", value: 96, pct: 82, type: "growth" },
+  { label: "Too long to find driver", value: 70, pct: 60, type: "supply" },
+  { label: "Material not ready", value: 34, pct: 29, type: "growth" },
+  { label: "Driver taking too long", value: 13, pct: 11, type: "supply" },
+  { label: "Driver too far away", value: 11, pct: 9, type: "supply" },
+  { label: "Wrong vehicle sent", value: 5, pct: 4, type: "supply" },
+  { label: "Driver late", value: 1, pct: 1, type: "supply" },
+];
+
+const HOURLY = [
+  {h:"6a",v:0},{h:"7a",v:0},{h:"8a",v:17},{h:"9a",v:15},{h:"10a",v:37},
+  {h:"11a",v:0},{h:"12p",v:22},{h:"1p",v:0},{h:"2p",v:15},{h:"3p",v:18},
+  {h:"4p",v:46},{h:"5p",v:0},{h:"6p",v:0},
+];
+
+const TOP_ACCOUNTS = [
+  { name: "ORC – Orange County", cancels: 61, flag: "high" },
+  { name: "Sherwin-Williams", cancels: 9, flag: "supply" },
+  { name: "FPF – LA/SFV", cancels: 5, flag: "" },
+  { name: "S & J Supply", cancels: 5, flag: "" },
+  { name: "Gardena CA", cancels: 5, flag: "" },
+  { name: "Placentia (671)", cancels: 5, flag: "" },
+  { name: "Walmart", cancels: 4, flag: "" },
+];
+
+const LOGOS = [
+  {name:"ORC – Orange County",industry:"Building Materials",stage:"customer",zone:"Orange County",qtr:210,total:890},
+  {name:"Sherwin-Williams",industry:"Coatings",stage:"customer",zone:"LA Core",qtr:38,total:180},
+  {name:"FPF – LA/SFV",industry:"Flooring",stage:"customer",zone:"San Fernando Valley",qtr:22,total:95},
+  {name:"S & J Supply",industry:"Plumbing",stage:"customer",zone:"LA Core",qtr:18,total:70},
+  {name:"Gardena CA",industry:"Hardware",stage:"customer",zone:"LA Core",qtr:14,total:55},
+  {name:"Placentia (671)",industry:"Building Materials",stage:"customer",zone:"Orange County",qtr:19,total:62},
+  {name:"Oceanside (2024)",industry:"Building Materials",stage:"customer",zone:"San Diego",qtr:17,total:48},
+  {name:"Walmart",industry:"Retail",stage:"invite",zone:"LA Core",qtr:0,total:0},
+  {name:"HD Supply",industry:"Building Materials",stage:"invite",zone:"LA Core",qtr:0,total:0},
+  {name:"Ferguson",industry:"Plumbing",stage:"qualified",zone:"Orange County",qtr:0,total:0},
+  {name:"ABC Supply",industry:"Roofing",stage:"qualified",zone:"LA Core",qtr:0,total:0},
+  {name:"Fastenal",industry:"Industrial",stage:"prospect",zone:"San Fernando Valley",qtr:0,total:0},
+];
+
+const INSIGHTS = [
+  { tag:"Account", color:"#ef4444", bgTag:"#fef2f2", txtTag:"#991b1b", title:"ORC – Orange County is a single-account problem",
+    body:"61 of 230 cancellations (27%) come from one account. 59 are 'Rebooking – updating order' — an internal ops workflow issue, not a supply problem. Coordinate with ORC's ops lead to add a pre-submission approval step.",
+    impact:"Eliminating half reduces total market cancellations by ~13%" },
+  { tag:"Supply", color:"#f59e0b", bgTag:"#fffbeb", txtTag:"#92400e", title:"Driver unavailability concentrated on small vehicles in LA core",
+    body:"70 'too long to find driver' + 11 'driver too far away' = 81 supply cancels. Top failing types: car (33), truck (29), cargo-van-high-roof (18). Avg distance 7.6 mi. Hot zones: Los Angeles, Santa Fe Springs, Pomona, Anaheim.",
+    impact:"Targeted driver recruitment + incentives in these corridors" },
+  { tag:"Ops", color:"#3b82f6", bgTag:"#eff6ff", txtTag:"#1e40af", title:"Material not ready cancels spike mid-day and are costly",
+    body:"34 cancellations across 30+ accounts, peaking 12–3 PM. 76% had an assigned driver who was unassigned — burning payout costs and driver goodwill.",
+    impact:"Add 'confirm material staged' prompt before dispatch" },
+  { tag:"Supply", color:"#f59e0b", bgTag:"#fffbeb", txtTag:"#92400e", title:"10 AM and 4 PM are critical surge windows",
+    body:"37 cancellations at 10 AM and 46 at 4 PM — 36% of all cancellations in just two hours. Both align with peak construction dispatch times.",
+    impact:"Pre-position supply and boost incentives at these two windows" },
+  { tag:"Supply", color:"#22c55e", bgTag:"#f0fdf4", txtTag:"#166534", title:"Sherwin-Williams is a pure, recoverable supply failure",
+    body:"8 of 9 cancellations are 'too long to find driver.' Predictable, recurring orders from a reliable account being failed by supply gaps.",
+    impact:"Recruiting 1–2 dedicated regulars near branches recovers revenue almost immediately" },
+  { tag:"Supply", color:"#8b5cf6", bgTag:"#faf5ff", txtTag:"#6b21a8", title:"Wrong-vehicle cancels trace to carrier non-compliance",
+    body:"All 5 wrong-vehicle cancels involve box-truck-with-liftgate orders — likely approved carriers dispatching a non-liftgate truck.",
+    impact:"Add vehicle verification at dispatch or flag carriers for retraining" },
+];
+
+const INIT_ACTIONS = [
+  {id:1,priority:"critical",category:"Account",status:"open",title:"ORC – pre-submission approval workflow",body:"Coordinate with ORC's ops lead to add a pre-submission approval step. 59 of 61 cancels are 'Rebooking – updating order' — an internal ops issue.",impact:"Reduces total market cancellations by ~13%"},
+  {id:2,priority:"critical",category:"Supply",status:"open",title:"Pre-position drivers at 10 AM & 4 PM",body:"10 AM (37) and 4 PM (46) = 36% of all cancellations. Align driver incentives and zone coverage to these two windows specifically.",impact:"Could recover 30–40 cancellations per month"},
+  {id:3,priority:"high",category:"Supply",status:"in-progress",title:"LA core small-vehicle driver recruitment",body:"Car (33), truck (29), cargo-van-high-roof (18) are top failing types. Hot zones: Los Angeles, Santa Fe Springs, Pomona, Anaheim. Avg 7.6 mi to pickup.",impact:"Addresses 81 supply-side cancellations"},
+  {id:4,priority:"high",category:"Supply",status:"open",title:"Sherwin-Williams dedicated driver coverage",body:"8 of 9 cancels are 'too long to find driver.' Predictable recurring orders from a reliable account. Recruit 1–2 regulars near branch locations.",impact:"Near-immediate revenue recovery"},
+  {id:5,priority:"high",category:"Ops",status:"open",title:"'Confirm material staged' dispatch prompt",body:"34 cancellations for material not ready, 76% had an assigned driver. Add a confirmation step before dispatch. Peaks 12–3 PM.",impact:"Saves driver payout costs + goodwill"},
+  {id:6,priority:"medium",category:"Supply",status:"done",title:"Box-truck liftgate carrier verification",body:"All 5 wrong-vehicle cancels involve liftgate orders. Add vehicle verification at dispatch or flag non-compliant carriers for retraining.",impact:"Eliminates 5 avoidable cancels/month"},
+];
+
+const STAGE_BADGE = {
+  customer: { bg:"#f0fdf4", color:"#166534", border:"#86efac" },
+  invite:   { bg:"#faf5ff", color:"#6b21a8", border:"#d8b4fe" },
+  qualified:{ bg:"#eff6ff", color:"#1e40af", border:"#93c5fd" },
+  prospect: { bg:"#f8fafc", color:"#64748b", border:"#cbd5e1" },
+};
+
+const PRI_BADGE = {
+  critical: { bg:"#fef2f2", color:"#991b1b", border:"#fca5a5" },
+  high:     { bg:"#fffbeb", color:"#92400e", border:"#fcd34d" },
+  medium:   { bg:"#f8fafc", color:"#64748b", border:"#cbd5e1" },
+};
+
+const STATUS_BADGE = {
+  open:        { bg:"#f8fafc", color:"#64748b" },
+  "in-progress":{ bg:"#eff6ff", color:"#1d4ed8" },
+  done:        { bg:"#f0fdf4", color:"#166534" },
+};
+
+/* ── SHARED STYLES ── */
+const S = {
+  card: { background:"#fff", border:"1px solid #e2e8f0", borderRadius:12, padding:"14px 16px", marginBottom:12 },
+  kpi:  { background:"#f8fafc", borderRadius:8, padding:"12px 14px" },
+  badge: (b) => ({ display:"inline-block", fontSize:10, fontWeight:600, padding:"2px 7px", borderRadius:4, border:`1px solid ${b.border||b.color}`, background:b.bg, color:b.color }),
+};
+
+/* ── COMPONENTS ── */
+
+function Badge({ style: b, children }) {
+  return <span style={S.badge(b)}>{children}</span>;
+}
+
+function KpiCard({ label, value, color, sub }) {
+  return (
+    <div style={S.kpi}>
+      <div style={{fontSize:11,color:"#64748b",marginBottom:4}}>{label}</div>
+      <div style={{fontSize:22,fontWeight:600,color:color||"#0f172a"}}>{value}</div>
+      {sub && <div style={{fontSize:11,color:"#94a3b8",marginTop:2}}>{sub}</div>}
+    </div>
+  );
+}
+
+function Dashboard() {
+  const maxH = Math.max(...HOURLY.map(h=>h.v));
+  return (
+    <div style={{padding:"16px 20px"}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:10,marginBottom:14}}>
+        <KpiCard label="Total cancellations" value="230" />
+        <KpiCard label="Supply-side" value="100" color="#b45309" sub="43% of total" />
+        <KpiCard label="Growth-side" value="130" color="#1d4ed8" sub="57% of total" />
+        <KpiCard label="Had unassignment" value="89" color="#b91c1c" sub="39% of cancels" />
+        <KpiCard label="Top account share" value="27%" color="#7c3aed" sub="ORC – Orange County" />
+      </div>
+
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:12}}>
+        {/* Bar chart */}
+        <div style={S.card}>
+          <div style={{fontSize:13,fontWeight:600,marginBottom:10}}>Cancellations by reason</div>
+          <div style={{display:"flex",gap:12,marginBottom:10}}>
+            {[["#3b82f6","Growth"],["#f59e0b","Supply"]].map(([c,l])=>(
+              <div key={l} style={{display:"flex",alignItems:"center",gap:5,fontSize:11,color:"#64748b"}}>
+                <div style={{width:9,height:9,borderRadius:2,background:c}}/>
+                {l}
+              </div>
+            ))}
+          </div>
+          {CANCEL_REASONS.map(r=>(
+            <div key={r.label} style={{display:"flex",alignItems:"center",gap:8,marginBottom:7}}>
+              <span style={{fontSize:11,color:"#64748b",width:175,minWidth:175,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{r.label}</span>
+              <div style={{flex:1,height:6,background:"#f1f5f9",borderRadius:3,overflow:"hidden"}}>
+                <div style={{height:"100%",width:`${r.pct}%`,background:r.type==="growth"?"#3b82f6":"#f59e0b",borderRadius:3}}/>
+              </div>
+              <span style={{fontSize:11,fontWeight:600,width:22,textAlign:"right"}}>{r.value}</span>
+            </div>
+          ))}
+        </div>
+
+        <div>
+          {/* Hourly */}
+          <div style={{...S.card,marginBottom:10}}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:8}}>Cancellations by hour</div>
+            <div style={{display:"flex",gap:12,marginBottom:8}}>
+              {[["#ef4444","Peak (≥35)"],["#f59e0b","High (≥15)"],["#e2e8f0","Normal"]].map(([c,l])=>(
+                <div key={l} style={{display:"flex",alignItems:"center",gap:5,fontSize:10,color:"#64748b"}}>
+                  <div style={{width:8,height:8,borderRadius:2,background:c}}/>
+                  {l}
+                </div>
+              ))}
+            </div>
+            <div style={{display:"flex",alignItems:"flex-end",gap:3,height:64}}>
+              {HOURLY.map(h=>{
+                const ht = h.v > 0 ? Math.max(Math.round((h.v/maxH)*60), 3) : 2;
+                const bg = h.v>=35?"#ef4444":h.v>=15?"#f59e0b":"#e2e8f0";
+                return (
+                  <div key={h.h} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+                    <div style={{width:"100%",height:ht,background:bg,borderRadius:"2px 2px 0 0"}} title={`${h.h}: ${h.v}`}/>
+                    <span style={{fontSize:9,color:"#94a3b8"}}>{h.h}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p style={{fontSize:11,color:"#94a3b8",marginTop:6}}>
+              10 AM + 4 PM = <strong style={{color:"#475569"}}>36%</strong> of all cancellations
+            </p>
+          </div>
+
+          {/* Top accounts */}
+          <div style={S.card}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:8}}>Top accounts by volume</div>
+            {TOP_ACCOUNTS.map((a,i)=>(
+              <div key={a.name} style={{display:"flex",alignItems:"center",gap:8,padding:"5px 0",borderBottom:i<TOP_ACCOUNTS.length-1?"1px solid #f1f5f9":"none"}}>
+                <span style={{fontSize:11,color:"#94a3b8",width:14}}>{i+1}</span>
+                <span style={{flex:1,fontSize:12,color:"#0f172a",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.name}</span>
+                {a.flag==="high" && <Badge b={{bg:"#fef2f2",color:"#991b1b",border:"#fca5a5"}}>⚠ 27%</Badge>}
+                {a.flag==="supply" && <Badge b={{bg:"#fffbeb",color:"#92400e",border:"#fcd34d"}}>supply</Badge>}
+                <span style={{fontSize:12,fontWeight:600,minWidth:20,textAlign:"right"}}>{a.cancels}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MarketAnalysis() {
+  const [tab, setTab] = useState("insights");
+  const [stageFilter, setStageFilter] = useState("all");
+  const [search, setSearch] = useState("");
+
+  const filtered = LOGOS.filter(l => {
+    if (stageFilter !== "all" && l.stage !== stageFilter) return false;
+    if (search && !l.name.toLowerCase().includes(search.toLowerCase()) && !l.industry.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  });
+
+  return (
+    <div style={{padding:"16px 20px"}}>
+      <div style={{display:"flex",gap:2,background:"#f1f5f9",borderRadius:8,padding:3,width:"fit-content",marginBottom:14}}>
+        {[["insights","Key Insights"],["pipeline","Logo Pipeline"]].map(([t,l])=>(
+          <button key={t} onClick={()=>setTab(t)} style={{padding:"5px 14px",borderRadius:6,border:"none",background:tab===t?"#fff":"transparent",fontSize:12,color:tab===t?"#0f172a":"#64748b",fontWeight:tab===t?600:400,cursor:"pointer"}}>
+            {l}
+          </button>
+        ))}
+      </div>
+
+      {tab === "insights" && (
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+          {INSIGHTS.map((ins,i)=>(
+            <div key={i} style={{borderLeft:`3px solid ${ins.color}`,borderTop:"1px solid #e2e8f0",borderRight:"1px solid #e2e8f0",borderBottom:"1px solid #e2e8f0",borderRadius:"0 8px 8px 0",padding:"10px 14px",background:"#fff"}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:5}}>
+                <span style={{...S.badge({bg:ins.bgTag,color:ins.txtTag,border:ins.color}),fontSize:10}}>{ins.tag}</span>
+                <span style={{fontSize:13,fontWeight:600,color:"#0f172a",lineHeight:1.3}}>{ins.title}</span>
+              </div>
+              <p style={{fontSize:12,color:"#64748b",lineHeight:1.6}}>{ins.body}</p>
+              <p style={{fontSize:11,color:"#166534",fontWeight:600,marginTop:5}}>✓ {ins.impact}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "pipeline" && (
+        <>
+          <div style={{display:"flex",gap:8,marginBottom:12,flexWrap:"wrap",alignItems:"center"}}>
+            <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search logos…"
+              style={{fontSize:12,padding:"5px 10px",borderRadius:8,border:"1px solid #e2e8f0",background:"#f8fafc",outline:"none",width:160}} />
+            <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+              {["all","customer","invite","qualified","prospect"].map(s=>(
+                <button key={s} onClick={()=>setStageFilter(s)} style={{padding:"4px 10px",borderRadius:20,border:`1px solid ${stageFilter===s?"#93c5fd":"#e2e8f0"}`,background:stageFilter===s?"#eff6ff":"transparent",fontSize:11,color:stageFilter===s?"#1d4ed8":"#64748b",fontWeight:stageFilter===s?600:400,cursor:"pointer",textTransform:"capitalize"}}>
+                  {s === "all" ? "All" : s}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{...S.card,padding:0,overflow:"hidden"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+              <thead>
+                <tr style={{background:"#f8fafc",borderBottom:"1px solid #e2e8f0"}}>
+                  {["Logo","Industry","Zone","Stage","Qtr Orders","Total Orders"].map(h=>(
+                    <th key={h} style={{textAlign:h.includes("Orders")?"right":"left",padding:"7px 12px",fontSize:10,color:"#64748b",fontWeight:600,textTransform:"uppercase",letterSpacing:"0.04em"}}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(l=>(
+                  <tr key={l.name} style={{borderBottom:"1px solid #f1f5f9"}}>
+                    <td style={{padding:"7px 12px",fontWeight:600,color:"#0f172a"}}>{l.name}</td>
+                    <td style={{padding:"7px 12px",color:"#64748b"}}>{l.industry}</td>
+                    <td style={{padding:"7px 12px",color:"#64748b"}}>{l.zone}</td>
+                    <td style={{padding:"7px 12px"}}><Badge b={STAGE_BADGE[l.stage]}>{l.stage}</Badge></td>
+                    <td style={{padding:"7px 12px",textAlign:"right",color:"#0f172a",fontWeight:500}}>{l.qtr||"–"}</td>
+                    <td style={{padding:"7px 12px",textAlign:"right",color:"#0f172a",fontWeight:500}}>{l.total||"–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div style={{padding:"6px 12px",background:"#f8fafc",borderTop:"1px solid #e2e8f0",fontSize:11,color:"#94a3b8"}}>
+              Showing {filtered.length} of {LOGOS.length} logos
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function GrowthTools({ market }) {
+  const [actions, setActions] = useState(INIT_ACTIONS);
+  const [filter, setFilter] = useState("all");
+
+  const cycleStatus = (id) => {
+    setActions(prev => prev.map(a => {
+      if (a.id !== id) return a;
+      const next = a.status==="open" ? "in-progress" : a.status==="in-progress" ? "done" : "open";
+      return {...a, status: next};
+    }));
+  };
+
+  const done = actions.filter(a=>a.status==="done").length;
+  const pct = Math.round((done/actions.length)*100);
+  const visible = actions.filter(a => filter==="all" || a.status===filter);
+
+  return (
+    <div style={{padding:"16px 20px"}}>
+      <div style={{background:"#fff",border:"1px solid #e2e8f0",borderRadius:12,padding:"12px 16px",marginBottom:12}}>
+        <div style={{display:"flex",gap:16,alignItems:"center",flexWrap:"wrap"}}>
+          <div style={{flex:1,minWidth:160}}>
+            <div style={{fontSize:12,color:"#64748b",marginBottom:5}}>Action progress — {market}</div>
+            <div style={{height:6,background:"#f1f5f9",borderRadius:3,overflow:"hidden"}}>
+              <div style={{height:"100%",width:`${pct}%`,background:"#22c55e",borderRadius:3,transition:"width 0.4s"}}/>
+            </div>
+            <div style={{fontSize:11,color:"#94a3b8",marginTop:3}}>{done}/{actions.length} completed</div>
+          </div>
+          <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
+            {["all","open","in-progress","done"].map(s=>(
+              <button key={s} onClick={()=>setFilter(s)} style={{padding:"4px 10px",borderRadius:20,border:`1px solid ${filter===s?"#93c5fd":"#e2e8f0"}`,background:filter===s?"#eff6ff":"transparent",fontSize:11,color:filter===s?"#1d4ed8":"#64748b",fontWeight:filter===s?600:400,cursor:"pointer",textTransform:"capitalize"}}>
+                {s==="all"?"All":s.replace("-"," ")}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {visible.length === 0 && (
+        <div style={{textAlign:"center",padding:"32px",color:"#94a3b8",fontSize:13}}>No actions in this status.</div>
+      )}
+
+      {visible.map(a=>(
+        <div key={a.id} style={{...S.card,display:"flex",gap:12,alignItems:"flex-start",opacity:a.status==="done"?0.6:1}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{display:"flex",gap:5,flexWrap:"wrap",marginBottom:6}}>
+              <Badge b={PRI_BADGE[a.priority]}>{a.priority}</Badge>
+              <Badge b={{bg:"#f8fafc",color:"#64748b",border:"#e2e8f0"}}>{a.category}</Badge>
+              <span style={{fontSize:10,fontWeight:500,padding:"2px 7px",borderRadius:4,...STATUS_BADGE[a.status],textTransform:"capitalize"}}>{a.status.replace("-"," ")}</span>
+            </div>
+            <div style={{fontSize:13,fontWeight:600,color:"#0f172a",marginBottom:4}}>{a.title}</div>
+            <div style={{fontSize:12,color:"#64748b",lineHeight:1.55}}>{a.body}</div>
+            <div style={{fontSize:11,color:"#166534",fontWeight:600,marginTop:5}}>✓ {a.impact}</div>
+          </div>
+          <button onClick={()=>cycleStatus(a.id)} style={{flexShrink:0,fontSize:11,padding:"5px 12px",borderRadius:8,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#475569",cursor:"pointer",whiteSpace:"nowrap"}}>
+            {a.status==="open"?"Start":a.status==="in-progress"?"Done":"Reopen"}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Settings() {
+  const [saved, setSaved] = useState(false);
+  return (
+    <div style={{padding:"16px 20px",maxWidth:520}}>
+      <div style={S.card}>
+        <div style={{fontSize:13,fontWeight:600,marginBottom:14}}>Agent preferences</div>
+        {[
+          {label:"Default market",type:"select",opts:["LA / OC","Bay Area","Phoenix","Dallas"]},
+          {label:"Default date range",type:"select",opts:["March 2026","February 2026","Q1 2026"]},
+          {label:"Alert threshold (cancellations/day)",type:"number",placeholder:"15"},
+        ].map(f=>(
+          <div key={f.label} style={{marginBottom:12}}>
+            <label style={{fontSize:11,color:"#64748b",display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:"0.04em"}}>{f.label}</label>
+            {f.type==="select" ? (
+              <select style={{width:"100%",maxWidth:280,fontSize:12,padding:"6px 10px",borderRadius:8,border:"1px solid #e2e8f0",background:"#f8fafc",outline:"none"}}>
+                {f.opts.map(o=><option key={o}>{o}</option>)}
+              </select>
+            ) : (
+              <input type="number" placeholder={f.placeholder} style={{width:"100%",maxWidth:140,fontSize:12,padding:"6px 10px",borderRadius:8,border:"1px solid #e2e8f0",background:"#f8fafc",outline:"none"}} />
+            )}
+          </div>
+        ))}
+        <button onClick={()=>{setSaved(true);setTimeout(()=>setSaved(false),2000)}} style={{background:saved?"#22c55e":"#1d4ed8",color:"#fff",border:"none",borderRadius:8,padding:"7px 18px",fontSize:12,fontWeight:600,cursor:"pointer",transition:"background 0.2s"}}>
+          {saved ? "✓ Saved" : "Save preferences"}
+        </button>
+      </div>
+      <div style={S.card}>
+        <div style={{fontSize:13,fontWeight:600,marginBottom:6}}>About</div>
+        <div style={{fontSize:12,color:"#64748b",lineHeight:1.7}}>
+          Market Growth Agent v2.1<br/>
+          LA / OC · March 2026 data<br/>
+          Cancellation analysis: 230 total cancellations, Los Angeles–Long Beach–Anaheim CBSA.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── APP SHELL ── */
+const NAV = [
+  {id:"dashboard",icon:"▦",label:"Dashboard"},
+  {id:"market",icon:"◎",label:"Market Analysis"},
+  {id:"tools",icon:"⚡",label:"Growth Tools"},
+  {id:"settings",icon:"⚙",label:"Settings"},
+];
+
+function App() {
+  const [view, setView] = useState("dashboard");
+  const [market, setMarket] = useState("LA / OC");
+  const [date, setDate] = useState("March 2026");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const viewLabels = {dashboard:"Dashboard",market:"Market Analysis",tools:"Growth Tools",settings:"Settings"};
+
+  const sidebarStyle = {
+    position:"fixed", top:0, left:0, bottom:0, width:200,
+    background:"#0f172a", color:"#cbd5e1", display:"flex", flexDirection:"column",
+    zIndex:40, transform:sidebarOpen?"translateX(0)":"translateX(-100%)",
+    transition:"transform 0.2s",
+  };
+  const mainStyle = { marginLeft:200, display:"flex", flexDirection:"column", minHeight:"100vh" };
+
+  // Responsive: on small screens sidebar overlays
+  const isSmall = typeof window !== "undefined" && window.innerWidth < 768;
+
+  return (
+    <div style={{display:"flex",minHeight:"100vh"}}>
+      {/* Overlay */}
+      {sidebarOpen && (
+        <div onClick={()=>setSidebarOpen(false)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.4)",zIndex:30}}/>
+      )}
+
+      {/* Sidebar — always visible on desktop via CSS, toggled on mobile */}
+      <aside style={{width:200,minWidth:200,background:"#0f172a",color:"#cbd5e1",display:"flex",flexDirection:"column",position:"fixed",top:0,bottom:0,left:0,zIndex:40}}>
+        {/* Logo */}
+        <div style={{padding:"14px 16px 10px",borderBottom:"1px solid #1e293b"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <div style={{width:26,height:26,borderRadius:6,background:"#2563eb",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700,color:"#fff"}}>MG</div>
+            <span style={{fontSize:13,fontWeight:600,color:"#f8fafc"}}>Market Growth</span>
+          </div>
+          <div style={{fontSize:11,color:"#475569",marginTop:3,paddingLeft:34}}>Agent v2.1</div>
+        </div>
+
+        {/* Market picker */}
+        <div style={{padding:"10px 14px",borderBottom:"1px solid #1e293b"}}>
+          <label style={{fontSize:10,color:"#475569",textTransform:"uppercase",letterSpacing:"0.05em",display:"block",marginBottom:4}}>Active market</label>
+          <select value={market} onChange={e=>setMarket(e.target.value)}
+            style={{width:"100%",fontSize:12,padding:"5px 8px",borderRadius:6,border:"1px solid #334155",background:"#1e293b",color:"#e2e8f0",outline:"none"}}>
+            <option>LA / OC</option><option>Bay Area</option><option>Phoenix</option><option>Dallas</option>
+          </select>
+        </div>
+
+        {/* Nav */}
+        <nav style={{flex:1,padding:"8px",display:"flex",flexDirection:"column",gap:2}}>
+          {NAV.map(item=>(
+            <button key={item.id} onClick={()=>{setView(item.id);setSidebarOpen(false)}}
+              style={{width:"100%",textAlign:"left",padding:"7px 10px",borderRadius:8,border:"none",background:view===item.id?"#1d4ed8":"transparent",color:view===item.id?"#fff":"#94a3b8",fontSize:13,fontWeight:view===item.id?600:400,cursor:"pointer",display:"flex",alignItems:"center",gap:8}}>
+              <span style={{fontSize:14,width:16,textAlign:"center"}}>{item.icon}</span>
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Footer */}
+        <div style={{padding:"10px 14px",borderTop:"1px solid #1e293b"}}>
+          <div style={{display:"flex",alignItems:"center",gap:6,fontSize:11,color:"#64748b"}}>
+            <div style={{width:7,height:7,borderRadius:"50%",background:"#22c55e",animation:"pulse 2s infinite"}}/>
+            Agent online
+          </div>
+          <div style={{fontSize:10,color:"#334155",marginTop:2}}>Last sync: 2 min ago</div>
+        </div>
+      </aside>
+
+      {/* Main */}
+      <div style={{marginLeft:200,flex:1,display:"flex",flexDirection:"column",minHeight:"100vh",minWidth:0}}>
+        {/* Header */}
+        <header style={{height:48,background:"#fff",borderBottom:"1px solid #e2e8f0",display:"flex",alignItems:"center",padding:"0 20px",gap:12,position:"sticky",top:0,zIndex:20}}>
+          <div style={{flex:1}}>
+            <div style={{fontSize:14,fontWeight:600,color:"#0f172a"}}>{viewLabels[view]}</div>
+            <div style={{fontSize:11,color:"#94a3b8"}}>{market} · {date}</div>
+          </div>
+          <select value={date} onChange={e=>setDate(e.target.value)}
+            style={{fontSize:12,padding:"5px 8px",borderRadius:8,border:"1px solid #e2e8f0",background:"#f8fafc",color:"#475569",outline:"none"}}>
+            <option>March 2026</option><option>February 2026</option><option>Q1 2026</option>
+          </select>
+          <div style={{width:28,height:28,borderRadius:"50%",background:"#dbeafe",color:"#1d4ed8",display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:700}}>JD</div>
+        </header>
+
+        {/* Content */}
+        <main style={{flex:1,overflowY:"auto"}}>
+          {view==="dashboard" && <Dashboard />}
+          {view==="market" && <MarketAnalysis />}
+          {view==="tools" && <GrowthTools market={market} />}
+          {view==="settings" && <Settings />}
+        </main>
+      </div>
+
+      <style>{`
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        @media(max-width:767px){
+          aside { transform: translateX(-100%) !important; }
+          .main-content { margin-left: 0 !important; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
